@@ -111,6 +111,7 @@ gog "${common_flags[@]}" schema --json |
     .automation.safety.no_input and
     .automation.safety.wrap_untrusted and
     .automation.safety.gmail_no_send and
+    (.automation.safety.gmail_readonly | not) and
     .automation.safety.readonly and
     (.automation.safety.command_rules.enabled_exact | index("gmail.search"))
   '

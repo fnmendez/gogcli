@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- Auth: make runtime `--readonly` request read-only Google scopes, allowing service-account domain-wide delegation to enforce least privilege instead of requiring write-capable grants for read operations.
+- Docs: add Developer Preview-backed exact-range suggestions and anchored comments, including tab/heading scoping and fail-closed post-write reconciliation when Google omits committed suggestion IDs from the mutation response.
+- Sheets: create spreadsheets directly inside Shared Drives instead of first attempting unsupported service-account personal storage.
+- Auth: make runtime `--readonly` request read-only Google scopes for registry-backed service clients, allowing service-account domain-wide delegation to enforce least privilege for those operations.
+- Auth: add persistent `gmail_readonly` policy and single-service-account identity inference so Gmail stays read-only while Calendar, Drive, Docs, and Sheets remain writable, without unnecessary OAuth keyring access.
 - Security: bound `gmail watch serve` and the local OAuth callback HTTP servers with read, idle, and header-size limits so a slow or oversized request cannot stall the listener.
 
 ## v0.37.0 - 2026-08-14

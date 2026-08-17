@@ -182,6 +182,7 @@ Environment:
 - `config.json` can also set `account_aliases` for `gog auth alias` (JSON5)
 - `config.json` can also set `account_clients` (email -> client) and `client_domains` (domain -> client)
 - `config.json` can also set `gmail_no_send` and `no_send_accounts` for send guards
+- `config.json` can set `gmail_readonly` to request Gmail read-only scopes and block Gmail API mutations without making Calendar, Drive, Docs, or Sheets read-only
 
 Flag aliases:
 - `--out` also accepts `--output`.

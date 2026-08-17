@@ -107,5 +107,40 @@ gog --account admin@example.com admin users create ada@example.com \
   --change-password
 ```
 
+For a delegated Workspace identity that reads Gmail while retaining write
+access to Calendar, Drive, Docs, and Sheets, authorize these exact scopes in
+the Workspace Admin console:
+
+```text
+https://www.googleapis.com/auth/drive
+https://www.googleapis.com/auth/drive.readonly
+https://www.googleapis.com/auth/documents
+https://www.googleapis.com/auth/documents.readonly
+https://www.googleapis.com/auth/spreadsheets
+https://www.googleapis.com/auth/spreadsheets.readonly
+https://www.googleapis.com/auth/calendar
+https://www.googleapis.com/auth/calendar.readonly
+https://www.googleapis.com/auth/gmail.readonly
+```
+
+Google's domain-wide delegation allowlist treats each scope as explicit: a
+full-access scope does not authorize a client request that asks for the
+corresponding `readonly` scope. Do not authorize Gmail modify, settings, send,
+or `https://mail.google.com/` when Gmail must remain read-only.
+
+Store the delegated key and make Gmail's runtime policy persistent:
+
+```bash
+gog auth service-account set you@example.com --key-stdin < service-account.json
+gog config set gmail_readonly true
+```
+
+When exactly one general service-account identity is installed, authenticated
+commands infer it without opening the OAuth keyring. The `gmail_readonly`
+policy requests `gmail.readonly` and blocks Gmail API mutations, including
+Discovery API calls, while Calendar, Drive, Docs, and Sheets remain writable.
+The DWD allowlist remains the hard authorization boundary if local config is
+changed.
+
 See [Workspace Admin](workspace-admin.md) for user creation, organizational
 units, cleanup, and group examples.
