@@ -12,7 +12,8 @@ import (
 )
 
 type DocsSuggestionsCmd struct {
-	List DocsSuggestionsListCmd `cmd:"" name:"list" aliases:"ls" help:"List pending text insertions and deletions"`
+	List   DocsSuggestionsListCmd   `cmd:"" name:"list" aliases:"ls" help:"List pending text insertions and deletions"`
+	Create DocsSuggestionsCreateCmd `cmd:"" name:"create" aliases:"add,new" help:"Suggest one exact text replacement (Developer Preview)"`
 }
 
 type DocsSuggestionsListCmd struct {

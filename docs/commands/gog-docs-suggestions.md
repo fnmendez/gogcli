@@ -16,6 +16,7 @@ gog docs (doc) suggestions <command>
 
 ## Subcommands
 
+- [gog docs suggestions create](gog-docs-suggestions-create.md) - Suggest one exact text replacement (Developer Preview)
 - [gog docs suggestions list](gog-docs-suggestions-list.md) - List pending text insertions and deletions
 
 ## Flags

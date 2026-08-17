@@ -145,6 +145,7 @@ docs:
   list-tabs: true
   suggestions:
     list: true
+    create: true
   create: false
   copy: false
   write: false

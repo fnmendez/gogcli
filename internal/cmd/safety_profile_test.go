@@ -198,6 +198,42 @@ func TestBundledSafetyProfilesAllowDocsSuggestions(t *testing.T) {
 	}
 }
 
+func TestBundledSafetyProfilesGateDocsSuggestionWrites(t *testing.T) {
+	setTestConfigHome(t)
+
+	tests := []struct {
+		profile string
+		allowed bool
+	}{
+		{profile: "agent-safe.yaml", allowed: true},
+		{profile: "readonly.yaml", allowed: false},
+	}
+	for _, test := range tests {
+		t.Run(test.profile, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "safety-profiles", test.profile))
+			if err != nil {
+				t.Fatalf("read %s: %v", test.profile, err)
+			}
+			withBakedSafetyProfile(t, string(raw))
+
+			out := captureStdout(t, func() {
+				_ = captureStderr(t, func() {
+					err = Execute([]string{"docs", "suggestions", "create", "--help"})
+				})
+			})
+			if test.allowed {
+				if err != nil || !strings.Contains(out, "Suggest one exact text replacement") {
+					t.Fatalf("expected create help, err=%v out=%q", err, out)
+				}
+				return
+			}
+			if !strings.Contains(out, "blocked by baked safety profile") {
+				t.Fatalf("expected readonly block, err=%v out=%q", err, out)
+			}
+		})
+	}
+}
+
 func TestReadonlySafetyProfileFiltersHelp(t *testing.T) {
 	setTestConfigHome(t)
 	raw, err := os.ReadFile(filepath.Join("..", "..", "safety-profiles", "readonly.yaml"))

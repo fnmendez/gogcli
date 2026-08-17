@@ -2,7 +2,7 @@
 
 Every `gog` command has a generated docs page. The source of truth is the live CLI schema; run `make docs-commands` after changing command names, flags, help text, aliases, or arguments.
 
-Generated pages: 719.
+Generated pages: 720.
 
 ## Top-level Commands
 
@@ -345,6 +345,7 @@ Generated pages: 719.
     - [gog docs sed](gog-docs-sed.md) - Regex find/replace (sed-style: s/pattern/replacement/g)
     - [gog docs structure](gog-docs-structure.md) - Show document structure with numbered paragraphs
     - [gog docs suggestions](gog-docs-suggestions.md) - List pending text suggestions
+      - [gog docs suggestions create](gog-docs-suggestions-create.md) - Suggest one exact text replacement (Developer Preview)
       - [gog docs suggestions list](gog-docs-suggestions-list.md) - List pending text insertions and deletions
     - [gog docs table-column](gog-docs-table-column.md) - Insert or delete native table columns
       - [gog docs table-column delete](gog-docs-table-column-delete.md) - Delete a native table column
