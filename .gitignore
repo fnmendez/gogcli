@@ -29,6 +29,15 @@ go.work.sum
 .mac-release.env
 .release-state/
 
+# Local credentials and signing material
+credentials*.json
+client_secret*.json
+service-account*.json
+sa-*.json
+*.pem
+*.p12
+*.key
+
 # Editor/IDE
 # .idea/
 # .vscode/
