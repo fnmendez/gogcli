@@ -20,7 +20,7 @@ gog docs (doc) comments add (create,new) <docId> <content> [flags]
 | --- | --- | --- | --- |
 | `--access-token` | `string` |  | Use provided access token directly (bypasses stored refresh tokens; token expires in ~1h) |
 | `-a`<br>`--account`<br>`--acct` | `string` |  | Account email, alias, or auto for authenticated Google API commands |
-| `--after` | `*string` |  | Limit --find to one exact, case-sensitive top-level HEADING_1..6 section |
+| `--after` | `*string` |  | Limit --find to one exact, case-sensitive HEADING_1..6 section in the document body (tables/TOC excluded) |
 | `--anchor` | `string` |  | Legacy Drive anchor JSON (advanced; editor UIs may still treat as unanchored) |
 | `--assignee` | `string` |  | Assign the exact-range comment to this email (requires --find) |
 | `--client` | `string` |  | OAuth client name (selects stored credentials + token bucket) |

@@ -1,6 +1,7 @@
 package docsedit
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -193,6 +194,50 @@ func TestHeadingOutlineCapturesStyleAndIncompleteText(t *testing.T) {
 
 	if len(outline) != 1 || outline[0].Level != 3 || outline[0].Complete {
 		t.Fatalf("outline = %#v", outline)
+	}
+}
+
+func TestResolveHeadingSectionDistinguishesIncompleteHeadingCauses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		heading *docs.StructuralElement
+		wantErr error
+	}{
+		{
+			name: "non-text content",
+			heading: func() *docs.StructuralElement {
+				heading := headingScopeParagraph(1, "HEADING_2", "Review")
+				heading.Paragraph.Elements = append(heading.Paragraph.Elements, &docs.ParagraphElement{
+					InlineObjectElement: &docs.InlineObjectElement{},
+				})
+
+				return heading
+			}(),
+			wantErr: errHeadingContainsNonTextContent,
+		},
+		{
+			name: "missing terminal newline",
+			heading: func() *docs.StructuralElement {
+				heading := headingScopeParagraph(1, "HEADING_2", "Review")
+				heading.Paragraph.Elements[0].TextRun.Content = "Review"
+
+				return heading
+			}(),
+			wantErr: errHeadingMissingTerminalNewline,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ResolveHeadingSection(searchDocument(test.heading), "Review", "")
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("error = %v, want %v", err, test.wantErr)
+			}
+		})
 	}
 }
 

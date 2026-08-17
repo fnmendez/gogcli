@@ -10,11 +10,12 @@ import (
 )
 
 var (
-	errEmptyHeading          = errors.New("empty heading")
-	errUnsupportedHeading    = errors.New("heading contains unsupported non-text content or lacks its terminal newline")
-	errHeadingNotFound       = errors.New("exact heading was not found")
-	errHeadingAmbiguous      = errors.New("exact heading is ambiguous")
-	errInvalidHeadingIndexes = errors.New("invalid heading section indexes")
+	errEmptyHeading                  = errors.New("empty heading")
+	errHeadingContainsNonTextContent = errors.New("heading contains unsupported non-text content")
+	errHeadingMissingTerminalNewline = errors.New("heading lacks its terminal newline")
+	errHeadingNotFound               = errors.New("exact heading was not found")
+	errHeadingAmbiguous              = errors.New("exact heading is ambiguous")
+	errInvalidHeadingIndexes         = errors.New("invalid heading section indexes")
 )
 
 // IndexRange is a half-open Google Docs UTF-16 range.
@@ -56,11 +57,11 @@ type HeadingOutlineItem struct {
 }
 
 type headingParagraph struct {
-	text       string
-	level      int
-	startIndex int64
-	endIndex   int64
-	complete   bool
+	text            string
+	level           int
+	startIndex      int64
+	endIndex        int64
+	incompleteCause error
 }
 
 // HeadingOutline returns the semantic outline formed by top-level body
@@ -74,7 +75,7 @@ func HeadingOutline(document *docs.Document) []HeadingOutlineItem {
 		outline = append(outline, HeadingOutlineItem{
 			Text:     heading.text,
 			Level:    heading.level,
-			Complete: heading.complete,
+			Complete: heading.incompleteCause == nil,
 		})
 	}
 
@@ -121,8 +122,8 @@ func ResolveHeadingSection(document *docs.Document, query, tabID string) (Headin
 			continue
 		}
 
-		if !heading.complete {
-			return HeadingSection{}, fmt.Errorf("%w: %q", errUnsupportedHeading, query)
+		if heading.incompleteCause != nil {
+			return HeadingSection{}, fmt.Errorf("%w: %q", heading.incompleteCause, query)
 		}
 
 		matches = append(matches, index)
@@ -218,13 +219,13 @@ func topLevelHeadings(document *docs.Document) []headingParagraph {
 			continue
 		}
 
-		text, complete := exactHeadingText(element.Paragraph)
+		text, incompleteCause := exactHeadingText(element.Paragraph)
 		headings = append(headings, headingParagraph{
-			text:       text,
-			level:      level,
-			startIndex: element.StartIndex,
-			endIndex:   element.EndIndex,
-			complete:   complete,
+			text:            text,
+			level:           level,
+			startIndex:      element.StartIndex,
+			endIndex:        element.EndIndex,
+			incompleteCause: incompleteCause,
 		})
 	}
 
@@ -245,19 +246,19 @@ func docsHeadingLevel(style string) (int, bool) {
 	return level, true
 }
 
-func exactHeadingText(paragraph *docs.Paragraph) (string, bool) {
+func exactHeadingText(paragraph *docs.Paragraph) (string, error) {
 	if paragraph == nil || len(paragraph.Elements) == 0 {
-		return "", false
+		return "", errHeadingMissingTerminalNewline
 	}
 
 	var (
-		builder  strings.Builder
-		complete = true
+		builder            strings.Builder
+		containsNonTextRun bool
 	)
 
 	for _, element := range paragraph.Elements {
 		if element == nil || element.TextRun == nil {
-			complete = false
+			containsNonTextRun = true
 			continue
 		}
 
@@ -265,11 +266,15 @@ func exactHeadingText(paragraph *docs.Paragraph) (string, bool) {
 	}
 
 	text := builder.String()
-	if !strings.HasSuffix(text, "\n") {
-		return text, false
+	if containsNonTextRun {
+		return strings.TrimSuffix(text, "\n"), errHeadingContainsNonTextContent
 	}
 
-	return strings.TrimSuffix(text, "\n"), complete
+	if !strings.HasSuffix(text, "\n") {
+		return text, errHeadingMissingTerminalNewline
+	}
+
+	return strings.TrimSuffix(text, "\n"), nil
 }
 
 func documentBodyEndIndex(document *docs.Document) int64 {

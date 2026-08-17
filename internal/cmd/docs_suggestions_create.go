@@ -27,7 +27,7 @@ type DocsSuggestionsCreateCmd struct {
 	DocID      string  `arg:"" name:"docId" help:"Google Doc ID or URL"`
 	Find       string  `name:"find" required:"" help:"Exact existing text to replace"`
 	Replace    string  `name:"replace" required:"" help:"Replacement text (may be empty)"`
-	After      *string `name:"after" help:"Limit --find to one exact, case-sensitive top-level HEADING_1..6 section"`
+	After      *string `name:"after" help:"Limit --find to one exact, case-sensitive HEADING_1..6 section in the document body (tables/TOC excluded)"`
 	Occurrence *int    `name:"occurrence" help:"Replace the Nth exact occurrence (1-based); required when text is ambiguous"`
 	Tab        string  `name:"tab" help:"Target a specific tab by title or ID"`
 }

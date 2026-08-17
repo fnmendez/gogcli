@@ -223,7 +223,7 @@ type DocsCommentsAddCmd struct {
 	Quoted     string  `name:"quoted" help:"Quoted text to attach to the legacy Drive comment"`
 	Anchor     string  `name:"anchor" help:"Legacy Drive anchor JSON (advanced; editor UIs may still treat as unanchored)"`
 	Find       string  `name:"find" help:"Anchor to one exact text range using the Docs API (Developer Preview)"`
-	After      *string `name:"after" help:"Limit --find to one exact, case-sensitive top-level HEADING_1..6 section"`
+	After      *string `name:"after" help:"Limit --find to one exact, case-sensitive HEADING_1..6 section in the document body (tables/TOC excluded)"`
 	Occurrence *int    `name:"occurrence" help:"Anchor to the Nth exact occurrence (1-based); required when text is ambiguous"`
 	Tab        string  `name:"tab" help:"Target a specific tab by title or ID (requires --find)"`
 	Assignee   string  `name:"assignee" help:"Assign the exact-range comment to this email (requires --find)"`

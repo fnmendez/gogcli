@@ -541,7 +541,8 @@ gog docs suggestions create <docId> \
 ```
 
 `--after` matches one case-sensitive `HEADING_1` through `HEADING_6` paragraph
-in the selected tab (or the default tab when `--tab` is omitted). The section
+in the selected tab's document body (or the default tab when `--tab` is
+omitted). Headings inside tables and tables of contents are excluded. The section
 starts after that heading and ends before the next heading of the same or a
 higher level, so nested subsections remain in scope. A missing or duplicate
 heading fails without writing. If `--find` is still ambiguous inside the
