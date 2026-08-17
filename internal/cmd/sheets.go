@@ -781,7 +781,6 @@ type SheetsCreateCmd struct {
 }
 
 func (c *SheetsCreateCmd) Run(ctx context.Context, flags *RootFlags) error {
-	u := ui.FromContext(ctx)
 	title := strings.TrimSpace(c.Title)
 	if title == "" {
 		return usage("empty title")
@@ -802,62 +801,16 @@ func (c *SheetsCreateCmd) Run(ctx context.Context, flags *RootFlags) error {
 		return err
 	}
 
-	svc, err := sheetsService(ctx, account)
-	if err != nil {
-		return err
-	}
-
-	spreadsheet := &sheets.Spreadsheet{
-		Properties: &sheets.SpreadsheetProperties{
-			Title: title,
-		},
-	}
-
-	if len(names) > 0 {
-		spreadsheet.Sheets = make([]*sheets.Sheet, len(names))
-		for i, name := range names {
-			spreadsheet.Sheets[i] = &sheets.Sheet{
-				Properties: &sheets.SheetProperties{
-					Title: strings.TrimSpace(name),
-				},
-			}
-		}
-	}
-
-	resp, err := svc.Spreadsheets.Create(spreadsheet).Do()
-	if err != nil {
-		return err
-	}
-
-	movedToParent := false
-	moveError := ""
+	var resp *sheets.Spreadsheet
+	createdInParent := false
 	if parent != "" {
-		parentDriveSvc, driveErr := driveService(ctx, account)
-		if driveErr == nil {
-			var meta *drive.File
-			meta, driveErr = parentDriveSvc.Files.Get(resp.SpreadsheetId).
-				SupportsAllDrives(true).
-				Fields("id, parents").
-				Context(ctx).
-				Do()
-			if driveErr == nil {
-				moveCall := parentDriveSvc.Files.Update(resp.SpreadsheetId, &drive.File{}).
-					AddParents(parent).
-					SupportsAllDrives(true).
-					Context(ctx)
-				if len(meta.Parents) > 0 {
-					moveCall = moveCall.RemoveParents(strings.Join(meta.Parents, ","))
-				}
-				_, driveErr = moveCall.Do()
-			}
-		}
-		if driveErr != nil {
-			moveError = driveErr.Error()
-			u.Err().Errorf("failed to move spreadsheet to folder: %v", driveErr)
-			u.Err().Println("Spreadsheet created in Drive root. Move to desired folder if needed.")
-		} else {
-			movedToParent = true
-		}
+		resp, err = createSpreadsheetInParent(ctx, account, title, parent, names)
+		createdInParent = err == nil
+	} else {
+		resp, err = createSpreadsheetInRoot(ctx, account, title, names)
+	}
+	if err != nil {
+		return err
 	}
 
 	if outfmt.IsJSON(ctx) {
@@ -868,16 +821,123 @@ func (c *SheetsCreateCmd) Run(ctx context.Context, flags *RootFlags) error {
 		}
 		if parent != "" {
 			payload["parent"] = parent
-			payload["movedToParent"] = movedToParent
-			if moveError != "" {
-				payload["moveError"] = moveError
-			}
+			payload["createdInParent"] = createdInParent
 		}
 		return outfmt.WriteJSON(ctx, stdoutWriter(ctx), payload)
 	}
 
+	u := ui.FromContext(ctx)
 	u.Out().Linef("Created spreadsheet: %s", resp.Properties.Title)
 	u.Out().Linef("ID: %s", resp.SpreadsheetId)
 	u.Out().Linef("URL: %s", resp.SpreadsheetUrl)
 	return nil
+}
+
+func createSpreadsheetInRoot(ctx context.Context, account, title string, names []string) (*sheets.Spreadsheet, error) {
+	svc, err := sheetsService(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+
+	spreadsheet := &sheets.Spreadsheet{
+		Properties: &sheets.SpreadsheetProperties{Title: title},
+	}
+	if len(names) > 0 {
+		spreadsheet.Sheets = make([]*sheets.Sheet, len(names))
+		for i, name := range names {
+			spreadsheet.Sheets[i] = &sheets.Sheet{
+				Properties: &sheets.SheetProperties{Title: strings.TrimSpace(name)},
+			}
+		}
+	}
+
+	return svc.Spreadsheets.Create(spreadsheet).Context(ctx).Do()
+}
+
+func createSpreadsheetInParent(
+	ctx context.Context,
+	account string,
+	title string,
+	parent string,
+	names []string,
+) (*sheets.Spreadsheet, error) {
+	driveSvc, err := driveService(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+
+	created, err := driveSvc.Files.Create(&drive.File{
+		Name:     title,
+		MimeType: "application/vnd.google-apps.spreadsheet",
+		Parents:  []string{parent},
+	}).SupportsAllDrives(true).
+		Fields("id,name,mimeType,parents,webViewLink").
+		Context(ctx).
+		Do()
+	if err != nil {
+		return nil, err
+	}
+
+	result := &sheets.Spreadsheet{
+		SpreadsheetId:  created.Id,
+		SpreadsheetUrl: created.WebViewLink,
+		Properties:     &sheets.SpreadsheetProperties{Title: created.Name},
+	}
+	if len(names) == 0 {
+		return result, nil
+	}
+
+	sheetsSvc, err := sheetsService(ctx, account)
+	if err != nil {
+		return nil, spreadsheetCreatedButNotConfiguredError(created.Id, parent, err)
+	}
+	metadata, err := sheetsSvc.Spreadsheets.Get(created.Id).
+		Fields("spreadsheetId,spreadsheetUrl,properties,sheets.properties").
+		Context(ctx).
+		Do()
+	if err != nil {
+		return nil, spreadsheetCreatedButNotConfiguredError(created.Id, parent, err)
+	}
+	if len(metadata.Sheets) == 0 || metadata.Sheets[0].Properties == nil {
+		return nil, spreadsheetCreatedButNotConfiguredError(created.Id, parent, fmt.Errorf("spreadsheet has no default sheet"))
+	}
+
+	requests := make([]*sheets.Request, 0, len(names))
+	requests = append(requests, &sheets.Request{UpdateSheetProperties: &sheets.UpdateSheetPropertiesRequest{
+		Properties: &sheets.SheetProperties{
+			SheetId: metadata.Sheets[0].Properties.SheetId,
+			Title:   strings.TrimSpace(names[0]),
+		},
+		Fields: "title",
+	}})
+	for _, name := range names[1:] {
+		requests = append(requests, &sheets.Request{AddSheet: &sheets.AddSheetRequest{
+			Properties: &sheets.SheetProperties{Title: strings.TrimSpace(name)},
+		}})
+	}
+	if _, err := sheetsSvc.Spreadsheets.BatchUpdate(created.Id, &sheets.BatchUpdateSpreadsheetRequest{
+		Requests: requests,
+	}).Context(ctx).Do(); err != nil {
+		return nil, spreadsheetCreatedButNotConfiguredError(created.Id, parent, err)
+	}
+
+	if metadata.SpreadsheetId != "" {
+		result.SpreadsheetId = metadata.SpreadsheetId
+	}
+	if metadata.SpreadsheetUrl != "" {
+		result.SpreadsheetUrl = metadata.SpreadsheetUrl
+	}
+	if metadata.Properties != nil && metadata.Properties.Title != "" {
+		result.Properties = metadata.Properties
+	}
+	return result, nil
+}
+
+func spreadsheetCreatedButNotConfiguredError(spreadsheetID, parent string, err error) error {
+	return fmt.Errorf(
+		"spreadsheet %s was created in parent %s but its sheets could not be configured: %w",
+		spreadsheetID,
+		parent,
+		err,
+	)
 }
