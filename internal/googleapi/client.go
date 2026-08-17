@@ -31,7 +31,9 @@ const (
 )
 
 func optionsForAccount(ctx context.Context, service googleauth.Service, email string) ([]option.ClientOption, error) {
-	scopes, err := googleauth.Scopes(service)
+	scopes, err := googleauth.ScopesForServiceWithOptions(service, googleauth.ScopeOptions{
+		Readonly: ReadOnly(ctx),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve scopes: %w", err)
 	}

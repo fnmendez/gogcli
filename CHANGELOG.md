@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Auth: make runtime `--readonly` request read-only Google scopes, allowing service-account domain-wide delegation to enforce least privilege instead of requiring write-capable grants for read operations.
 - Security: bound `gmail watch serve` and the local OAuth callback HTTP servers with read, idle, and header-size limits so a slow or oversized request cannot stall the listener.
 
 ## v0.37.0 - 2026-08-14

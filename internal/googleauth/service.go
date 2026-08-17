@@ -537,6 +537,12 @@ func ScopesForManageWithOptions(services []Service, opts ScopeOptions) ([]string
 	return merged, nil
 }
 
+// ScopesForServiceWithOptions returns the scopes for one service after
+// applying runtime access constraints such as read-only mode.
+func ScopesForServiceWithOptions(service Service, opts ScopeOptions) ([]string, error) {
+	return scopesForServiceWithOptions(service, opts)
+}
+
 func scopesForServicesWithOptions(services []Service, opts ScopeOptions) ([]string, error) {
 	set := make(map[string]struct{})
 
