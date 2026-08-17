@@ -24,23 +24,25 @@ const (
 )
 
 type DocsSuggestionsCreateCmd struct {
-	DocID      string `arg:"" name:"docId" help:"Google Doc ID or URL"`
-	Find       string `name:"find" required:"" help:"Exact existing text to replace"`
-	Replace    string `name:"replace" required:"" help:"Replacement text (may be empty)"`
-	Occurrence *int   `name:"occurrence" help:"Replace the Nth exact occurrence (1-based); required when text is ambiguous"`
-	Tab        string `name:"tab" help:"Target a specific tab by title or ID"`
+	DocID      string  `arg:"" name:"docId" help:"Google Doc ID or URL"`
+	Find       string  `name:"find" required:"" help:"Exact existing text to replace"`
+	Replace    string  `name:"replace" required:"" help:"Replacement text (may be empty)"`
+	After      *string `name:"after" help:"Limit --find to one exact, case-sensitive top-level HEADING_1..6 section"`
+	Occurrence *int    `name:"occurrence" help:"Replace the Nth exact occurrence (1-based); required when text is ambiguous"`
+	Tab        string  `name:"tab" help:"Target a specific tab by title or ID"`
 }
 
 type docsSuggestionCreateResult struct {
-	DocumentID         string             `json:"documentId"`
-	SuggestionIDs      []string           `json:"suggestionIds"`
-	Find               string             `json:"find"`
-	Replace            string             `json:"replace"`
-	Match              docsedit.TextRange `json:"match"`
-	TabID              string             `json:"tabId,omitempty"`
-	RequiredRevisionID string             `json:"requiredRevisionId"`
-	Verified           bool               `json:"verified"`
-	Recovered          bool               `json:"recoveredAfterTransportError,omitempty"`
+	DocumentID         string                   `json:"documentId"`
+	SuggestionIDs      []string                 `json:"suggestionIds"`
+	Find               string                   `json:"find"`
+	Replace            string                   `json:"replace"`
+	Match              docsedit.TextRange       `json:"match"`
+	SectionScope       *docsedit.HeadingSection `json:"sectionScope,omitempty"`
+	TabID              string                   `json:"tabId,omitempty"`
+	RequiredRevisionID string                   `json:"requiredRevisionId"`
+	Verified           bool                     `json:"verified"`
+	Recovered          bool                     `json:"recoveredAfterTransportError,omitempty"`
 }
 
 type docsSuggestionBaseline struct {
@@ -48,6 +50,7 @@ type docsSuggestionBaseline struct {
 	rejectedText  string
 	acceptedText  string
 	match         docsedit.TextRange
+	section       *docsedit.HeadingSection
 	preexistingID map[string]struct{}
 }
 
@@ -61,6 +64,9 @@ func (c *DocsSuggestionsCreateCmd) Run(ctx context.Context, flags *RootFlags) er
 	}
 	if c.Find == c.Replace {
 		return usage("--find and --replace must differ")
+	}
+	if c.After != nil && *c.After == "" {
+		return usage("empty --after")
 	}
 	if c.Occurrence != nil && *c.Occurrence <= 0 {
 		return usage("--occurrence must be > 0")
@@ -76,14 +82,19 @@ func (c *DocsSuggestionsCreateCmd) Run(ctx context.Context, flags *RootFlags) er
 		return err
 	}
 
-	if dryRunErr := dryRunExit(ctx, flags, "docs.suggestions.create", map[string]any{
+	dryRun := map[string]any{
 		"document_id":          documentID,
 		"find":                 c.Find,
 		"replace":              c.Replace,
 		"match":                baseline.match,
 		"tab_id":               baseline.inline.tabID,
 		"required_revision_id": baseline.inline.full.RevisionId,
-	}); dryRunErr != nil {
+	}
+	if baseline.section != nil {
+		dryRun["after"] = *c.After
+		dryRun["section_scope"] = baseline.section
+	}
+	if dryRunErr := dryRunExit(ctx, flags, "docs.suggestions.create", dryRun); dryRunErr != nil {
 		return dryRunErr
 	}
 
@@ -151,16 +162,39 @@ func (c *DocsSuggestionsCreateCmd) loadBaseline(
 	if strings.TrimSpace(inline.full.RevisionId) == "" {
 		return nil, errors.New("document response did not include a revision ID; refusing an unpinned suggestion write")
 	}
+
+	var rejected *docsLoadedTarget
+	var accepted *docsLoadedTarget
+	var section *docsedit.HeadingSection
+	if c.After != nil {
+		rejected, accepted, err = loadDocsComparisonViews(ctx, svc, documentID, inline)
+		if err != nil {
+			return nil, err
+		}
+		section, err = resolveStableDocsHeadingSection(*c.After, inline, rejected, accepted)
+		if err != nil {
+			return nil, err
+		}
+	}
 	matches := docsedit.FindTextRanges(inline.target, c.Find, docsedit.SearchOptions{
 		MatchCase:          true,
 		RequireTextSegment: true,
 		TabID:              inline.tabID,
 	})
+	if section != nil {
+		matches = docsedit.FilterTextRanges(matches, *section)
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("exact text was not found in section under heading %q", section.Heading)
+		}
+	}
+	items := enumerateDocsSuggestions(inline.target)
+	if scopeErr := rejectSuggestedHeadingScope(items, section); scopeErr != nil {
+		return nil, scopeErr
+	}
 	match, err := selectDocsExactMatch(matches, c.Occurrence)
 	if err != nil {
 		return nil, err
 	}
-	items := enumerateDocsSuggestions(inline.target)
 	if intersecting := docsSuggestionsIntersectingRange(items, match); len(intersecting) > 0 {
 		return nil, fmt.Errorf(
 			"target range intersects existing suggestion %s; resolve it or choose another occurrence",
@@ -168,16 +202,11 @@ func (c *DocsSuggestionsCreateCmd) loadBaseline(
 		)
 	}
 
-	rejected, err := loadDocsSuggestionView(ctx, svc, documentID, inline.tabID, docsSuggestionsRejected)
-	if err != nil {
-		return nil, err
-	}
-	accepted, err := loadDocsSuggestionView(ctx, svc, documentID, inline.tabID, docsSuggestionsAccepted)
-	if err != nil {
-		return nil, err
-	}
-	if rejected.full.RevisionId != inline.full.RevisionId || accepted.full.RevisionId != inline.full.RevisionId {
-		return nil, errors.New("document revision changed while preparing suggestion; rerun against the latest revision")
+	if rejected == nil || accepted == nil {
+		rejected, accepted, err = loadDocsComparisonViews(ctx, svc, documentID, inline)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	preexisting := make(map[string]struct{})
@@ -189,6 +218,7 @@ func (c *DocsSuggestionsCreateCmd) loadBaseline(
 		rejectedText:  docsPlainText(rejected.target, 0),
 		acceptedText:  docsPlainText(accepted.target, 0),
 		match:         match,
+		section:       section,
 		preexistingID: preexisting,
 	}, nil
 }
@@ -239,6 +269,7 @@ func (c *DocsSuggestionsCreateCmd) verify(
 		Find:               c.Find,
 		Replace:            c.Replace,
 		Match:              baseline.match,
+		SectionScope:       baseline.section,
 		TabID:              baseline.inline.tabID,
 		RequiredRevisionID: baseline.inline.full.RevisionId,
 		Verified:           true,
@@ -334,8 +365,11 @@ func buildDocsSuggestedReplacementRequests(match docsedit.TextRange, replacement
 func docsSuggestionsIntersectingRange(items []docsSuggestionListItem, match docsedit.TextRange) []docsSuggestionListItem {
 	var result []docsSuggestionListItem
 	for _, item := range items {
+		if item.Segment != "body" {
+			continue
+		}
 		if item.StartIndex == item.EndIndex {
-			if item.StartIndex >= match.StartIndex && item.StartIndex <= match.EndIndex {
+			if item.StartIndex >= match.StartIndex && item.StartIndex < match.EndIndex {
 				result = append(result, item)
 			}
 			continue
@@ -406,6 +440,14 @@ func writeDocsSuggestionCreateResult(ctx context.Context, result docsSuggestionC
 	u.Out().Linef("documentId\t%s", result.DocumentID)
 	u.Out().Linef("suggestionIds\t%s", strings.Join(result.SuggestionIDs, ","))
 	u.Out().Linef("range\t%d:%d", result.Match.StartIndex, result.Match.EndIndex)
+	if result.SectionScope != nil {
+		u.Out().Linef("after\t%s", docsTSVField(result.SectionScope.Heading))
+		u.Out().Linef(
+			"sectionRange\t%d:%d",
+			result.SectionScope.ContentRange.StartIndex,
+			result.SectionScope.ContentRange.EndIndex,
+		)
+	}
 	if result.TabID != "" {
 		u.Out().Linef("tabId\t%s", result.TabID)
 	}

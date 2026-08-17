@@ -218,14 +218,15 @@ func (c *DocsCommentsGetCmd) Run(ctx context.Context, flags *RootFlags) error {
 
 // DocsCommentsAddCmd creates a comment on a Google Doc.
 type DocsCommentsAddCmd struct {
-	DocID      string `arg:"" name:"docId" help:"Google Doc ID or URL"`
-	Content    string `arg:"" name:"content" help:"Comment text"`
-	Quoted     string `name:"quoted" help:"Quoted text to attach to the legacy Drive comment"`
-	Anchor     string `name:"anchor" help:"Legacy Drive anchor JSON (advanced; editor UIs may still treat as unanchored)"`
-	Find       string `name:"find" help:"Anchor to one exact text range using the Docs API (Developer Preview)"`
-	Occurrence *int   `name:"occurrence" help:"Anchor to the Nth exact occurrence (1-based); required when text is ambiguous"`
-	Tab        string `name:"tab" help:"Target a specific tab by title or ID (requires --find)"`
-	Assignee   string `name:"assignee" help:"Assign the exact-range comment to this email (requires --find)"`
+	DocID      string  `arg:"" name:"docId" help:"Google Doc ID or URL"`
+	Content    string  `arg:"" name:"content" help:"Comment text"`
+	Quoted     string  `name:"quoted" help:"Quoted text to attach to the legacy Drive comment"`
+	Anchor     string  `name:"anchor" help:"Legacy Drive anchor JSON (advanced; editor UIs may still treat as unanchored)"`
+	Find       string  `name:"find" help:"Anchor to one exact text range using the Docs API (Developer Preview)"`
+	After      *string `name:"after" help:"Limit --find to one exact, case-sensitive top-level HEADING_1..6 section"`
+	Occurrence *int    `name:"occurrence" help:"Anchor to the Nth exact occurrence (1-based); required when text is ambiguous"`
+	Tab        string  `name:"tab" help:"Target a specific tab by title or ID (requires --find)"`
+	Assignee   string  `name:"assignee" help:"Assign the exact-range comment to this email (requires --find)"`
 }
 
 func (c *DocsCommentsAddCmd) Run(ctx context.Context, flags *RootFlags) error {
@@ -249,8 +250,8 @@ func (c *DocsCommentsAddCmd) Run(ctx context.Context, flags *RootFlags) error {
 		}
 		return c.runExactRange(ctx, flags, docID, content)
 	}
-	if c.Occurrence != nil || strings.TrimSpace(c.Tab) != "" || strings.TrimSpace(c.Assignee) != "" {
-		return usage("--occurrence, --tab, and --assignee require --find")
+	if c.After != nil || c.Occurrence != nil || strings.TrimSpace(c.Tab) != "" || strings.TrimSpace(c.Assignee) != "" {
+		return usage("--after, --occurrence, --tab, and --assignee require --find")
 	}
 
 	if err := dryRunExit(ctx, flags, "docs.comments.add", map[string]any{

@@ -521,7 +521,46 @@ default response. `--all-tabs` returns the canonical recursive `tabs` tree.
 
 See [Raw API Dumps](raw-api.md) for lossless-output safety notes.
 
-## Pending Text Suggestions
+## Native Text Suggestions and Exact-Range Comments
+
+Create a native suggested replacement that a reviewer can accept or reject in
+Google Docs:
+
+```bash
+gog docs suggestions create <docId> --find "old text" --replace "new text"
+```
+
+When the same text appears in several places, scope it to the section under an
+exact top-level heading:
+
+```bash
+gog docs suggestions create <docId> \
+  --find "old text" \
+  --replace "new text" \
+  --after "Campaign strategy"
+```
+
+`--after` matches one case-sensitive `HEADING_1` through `HEADING_6` paragraph
+in the selected tab (or the default tab when `--tab` is omitted). The section
+starts after that heading and ends before the next heading of the same or a
+higher level, so nested subsections remain in scope. A missing or duplicate
+heading fails without writing. If `--find` is still ambiguous inside the
+section, add `--occurrence N`; the occurrence count is local to that section.
+
+The same section selector is available for exact-range comments:
+
+```bash
+gog docs comments add <docId> "Please verify this claim" \
+  --find "old text" \
+  --after "Campaign strategy"
+```
+
+Both commands fail closed if pending suggestions change the heading outline or
+intersect the selected heading or target text. Normal JSON output includes the
+resolved `sectionScope`; dry-run output uses `section_scope`. Both contain the
+heading and UTF-16 content boundaries. Native suggestion creation and
+exact-range comments require the Google Docs Developer Preview fields used by
+these commands.
 
 List pending suggested insertions and deletions without changing the document:
 
@@ -540,4 +579,6 @@ suggestion authors.
 
 Command page:
 
+- [`gog docs suggestions create`](commands/gog-docs-suggestions-create.md)
 - [`gog docs suggestions list`](commands/gog-docs-suggestions-list.md)
+- [`gog docs comments add`](commands/gog-docs-comments-add.md)
