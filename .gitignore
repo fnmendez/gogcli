@@ -34,6 +34,8 @@ credentials*.json
 client_secret*.json
 service-account*.json
 sa-*.json
+# Default Google Cloud private-key download name: <project>-<12 hex>.json
+*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].json
 *.pem
 *.p12
 *.key
