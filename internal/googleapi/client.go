@@ -32,7 +32,7 @@ const (
 
 func optionsForAccount(ctx context.Context, service googleauth.Service, email string) ([]option.ClientOption, error) {
 	scopes, err := googleauth.ScopesForServiceWithOptions(service, googleauth.ScopeOptions{
-		Readonly: ReadOnly(ctx),
+		Readonly: ReadOnly(ctx) || (service == googleauth.ServiceGmail && GmailReadOnly(ctx)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve scopes: %w", err)
@@ -131,6 +131,8 @@ func authenticatedTransportWithStoredScopeCheck(
 	scopes []string,
 	requireStoredGrant bool,
 ) (http.RoundTripper, error) {
+	scopes = scopesForRuntimePolicy(ctx, serviceLabel, scopes)
+
 	var ts oauth2.TokenSource
 	var storedOAuth *persistingTokenSource
 
@@ -179,7 +181,7 @@ func authenticatedTransportWithStoredScopeCheck(
 		}
 	}
 
-	return readOnlyTransportFromContext(ctx, retryTransport), nil
+	return readOnlyTransportForServiceFromContext(ctx, serviceLabel, retryTransport), nil
 }
 
 func optionsForAccountScopes(ctx context.Context, serviceLabel string, email string, scopes []string) ([]option.ClientOption, error) {
@@ -191,6 +193,8 @@ func optionsForAccountScopesRequiringStoredGrant(ctx context.Context, serviceLab
 }
 
 func optionsForServiceAccountScopes(ctx context.Context, serviceLabel string, email string, scopes []string) ([]option.ClientOption, error) {
+	scopes = scopesForRuntimePolicy(ctx, serviceLabel, scopes)
+
 	if dependencies, ok := authDependenciesFromContext(ctx); ok && dependencies.Mode == AuthModeADC {
 		slog.Debug("using Application Default Credentials (GOG_AUTH_MODE=adc)", "serviceLabel", serviceLabel)
 
@@ -199,13 +203,13 @@ func optionsForServiceAccountScopes(ctx context.Context, serviceLabel string, em
 			return nil, err
 		}
 
-		return tokenSourceClientOptions(ctx, ts), nil
+		return tokenSourceClientOptions(ctx, serviceLabel, ts), nil
 	}
 
 	if accessToken := authclient.AccessTokenFromContext(ctx); accessToken != "" {
 		slog.Debug("using direct access token", "serviceLabel", serviceLabel)
 
-		return tokenSourceClientOptions(ctx, oauth2.StaticTokenSource(&oauth2.Token{AccessToken: accessToken})), nil
+		return tokenSourceClientOptions(ctx, serviceLabel, oauth2.StaticTokenSource(&oauth2.Token{AccessToken: accessToken})), nil
 	}
 
 	dependencies, err := requireAuthDependencies(ctx)
@@ -224,12 +228,12 @@ func optionsForServiceAccountScopes(ctx context.Context, serviceLabel string, em
 
 	slog.Debug("using required service account credentials", "email", email, "path", path)
 
-	return tokenSourceClientOptions(ctx, ts), nil
+	return tokenSourceClientOptions(ctx, serviceLabel, ts), nil
 }
 
-func tokenSourceClientOptions(ctx context.Context, ts oauth2.TokenSource) []option.ClientOption {
+func tokenSourceClientOptions(ctx context.Context, serviceLabel string, ts oauth2.TokenSource) []option.ClientOption {
 	return []option.ClientOption{option.WithHTTPClient(&http.Client{
-		Transport: readOnlyTransportFromContext(ctx, NewRetryTransport(&oauth2.Transport{
+		Transport: readOnlyTransportForServiceFromContext(ctx, serviceLabel, NewRetryTransport(&oauth2.Transport{
 			Source: ts,
 			Base:   newBaseTransport(),
 		})),
@@ -266,7 +270,9 @@ func optionsForAccountScopesWithStoredScopeCheck(
 // and account. The caller may set CheckRedirect or other policies on the
 // returned client.
 func NewHTTPClient(ctx context.Context, service googleauth.Service, email string) (*http.Client, error) {
-	scopes, err := googleauth.Scopes(service)
+	scopes, err := googleauth.ScopesForServiceWithOptions(service, googleauth.ScopeOptions{
+		Readonly: ReadOnly(ctx) || (service == googleauth.ServiceGmail && GmailReadOnly(ctx)),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve scopes: %w", err)
 	}
@@ -277,6 +283,14 @@ func NewHTTPClient(ctx context.Context, service googleauth.Service, email string
 	}
 
 	return &http.Client{Transport: transport}, nil
+}
+
+func scopesForRuntimePolicy(ctx context.Context, serviceLabel string, scopes []string) []string {
+	if (ReadOnly(ctx) || GmailReadOnly(ctx)) && isGmailServiceLabel(serviceLabel) {
+		return []string{"https://www.googleapis.com/auth/gmail.readonly"}
+	}
+
+	return scopes
 }
 
 // NewHTTPClientForScopes returns an authenticated raw client for a

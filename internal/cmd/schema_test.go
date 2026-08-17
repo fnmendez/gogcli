@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/openclaw/gogcli/internal/app"
+	"github.com/openclaw/gogcli/internal/config"
 )
 
 func TestSplitCommandPath_SplitsWhitespaceWithinArgs(t *testing.T) {
@@ -113,6 +116,26 @@ func TestExecute_SchemaIncludesAutomationContract(t *testing.T) {
 	}
 	if accountFlag.Help != "Account email, alias, or auto for authenticated Google API commands" {
 		t.Fatalf("account help = %q", accountFlag.Help)
+	}
+}
+
+func TestExecute_SchemaIncludesPersistentGmailReadOnlyPolicy(t *testing.T) {
+	store := config.NewConfigStore(config.Layout{ConfigDir: t.TempDir()})
+	if err := store.Write(config.File{GmailReadOnly: true}); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	result := executeWithTestRuntime(t, []string{"schema"}, &app.Runtime{Config: store})
+	if result.err != nil {
+		t.Fatalf("Execute: %v", result.err)
+	}
+
+	var doc schemaDoc
+	if err := json.Unmarshal([]byte(result.stdout), &doc); err != nil {
+		t.Fatalf("decode schema: %v", err)
+	}
+	if !doc.Automation.Safety.GmailReadOnly || doc.Automation.Safety.ReadOnly {
+		t.Fatalf("safety = %#v", doc.Automation.Safety)
 	}
 }
 

@@ -21,6 +21,7 @@ type File struct {
 	ClientDomains   map[string]string `json:"client_domains,omitempty"`
 	CalendarAliases map[string]string `json:"calendar_aliases,omitempty"`
 	GmailNoSend     bool              `json:"gmail_no_send,omitempty"`
+	GmailReadOnly   bool              `json:"gmail_readonly,omitempty"`
 	NoSendAccounts  map[string]bool   `json:"no_send_accounts,omitempty"`
 	MCP             *MCPConfig        `json:"mcp,omitempty"`
 }

@@ -181,3 +181,47 @@ func TestConfigNoSendRoundTrip(t *testing.T) {
 		t.Fatalf("expected no no-send accounts, got %#v", cfg.NoSendAccounts)
 	}
 }
+
+func TestConfigGmailReadOnlyRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	store := config.NewConfigStore(config.Layout{ConfigDir: t.TempDir()})
+	runtime := &app.Runtime{Config: store}
+	setResult := executeWithTestRuntime(t, []string{"config", "set", "gmail_readonly", "true"}, runtime)
+	if setResult.err != nil {
+		t.Fatalf("set: %v", setResult.err)
+	}
+	cfg, err := store.Read()
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !cfg.GmailReadOnly {
+		t.Fatal("gmail_readonly was not persisted")
+	}
+
+	getResult := executeWithTestRuntime(t, []string{"--json", "config", "get", "gmail_readonly"}, runtime)
+	if getResult.err != nil {
+		t.Fatalf("get: %v", getResult.err)
+	}
+	var got struct {
+		Value string `json:"value"`
+	}
+	if decodeErr := json.Unmarshal([]byte(getResult.stdout), &got); decodeErr != nil {
+		t.Fatalf("decode get output: %v", decodeErr)
+	}
+	if got.Value != "true" {
+		t.Fatalf("get value = %q, want true", got.Value)
+	}
+
+	unsetResult := executeWithTestRuntime(t, []string{"config", "unset", "gmail_readonly"}, runtime)
+	if unsetResult.err != nil {
+		t.Fatalf("unset: %v", unsetResult.err)
+	}
+	cfg, err = store.Read()
+	if err != nil {
+		t.Fatalf("Read after unset: %v", err)
+	}
+	if cfg.GmailReadOnly {
+		t.Fatal("gmail_readonly remained enabled after unset")
+	}
+}

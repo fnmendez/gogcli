@@ -46,6 +46,38 @@ func TestAPICallReadOnlyBlocksWriteBeforeAuth(t *testing.T) {
 	}
 }
 
+func TestAPICallGmailReadOnlyBlocksGmailWriteBeforeAuth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"rootUrl":"https://gmail.googleapis.com/","servicePath":"gmail/v1/","resources":{"users":{"methods":{"stop":{"id":"gmail.users.stop","httpMethod":"POST","path":"users/{userId}/stop","parameters":{"userId":{"location":"path","required":true}},"scopes":["https://www.googleapis.com/auth/gmail.modify"]}}}}}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("GOG_DISCOVERY_BASE_URL", server.URL)
+
+	ctx := googleapi.WithGmailReadOnly(context.Background(), true)
+	err := (&APICallCmd{API: "gmail", Version: "v1", Method: "gmail.users.stop", ParamsJSON: `{"userId":"me"}`, AllowWrite: true}).Run(ctx, &RootFlags{Force: true})
+	if !errors.Is(err, googleapi.ErrGmailReadOnly) {
+		t.Fatalf("error = %v, want ErrGmailReadOnly", err)
+	}
+}
+
+func TestAPICallGmailReadOnlyDoesNotBlockCalendarWriteDryRun(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"rootUrl":"https://www.googleapis.com/","servicePath":"calendar/v3/","resources":{"events":{"methods":{"insert":{"id":"calendar.events.insert","httpMethod":"POST","path":"calendars/{calendarId}/events","parameters":{"calendarId":{"location":"path","required":true}},"scopes":["https://www.googleapis.com/auth/calendar"]}}}}}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("GOG_DISCOVERY_BASE_URL", server.URL)
+
+	var stdout bytes.Buffer
+	ctx := newCmdRuntimeJSONOutputContext(t, &stdout, &bytes.Buffer{})
+	ctx = googleapi.WithGmailReadOnly(ctx, true)
+	err := (&APICallCmd{API: "calendar", Version: "v3", Method: "calendar.events.insert", ParamsJSON: `{"calendarId":"primary"}`, AllowWrite: true}).Run(ctx, &RootFlags{DryRun: true, Force: true})
+	if ExitCode(err) != 0 {
+		t.Fatalf("Calendar write dry-run exit code = %d: %v", ExitCode(err), err)
+	}
+}
+
 func TestAPICallReadOnlyAllowsQueryPOSTDryRun(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

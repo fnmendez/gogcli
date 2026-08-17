@@ -8,9 +8,15 @@ import (
 	"strings"
 )
 
-var ErrReadOnly = errors.New("request blocked by --readonly")
+var (
+	ErrReadOnly      = errors.New("request blocked by --readonly")
+	ErrGmailReadOnly = fmt.Errorf("%w: Gmail is restricted by config gmail_readonly", ErrReadOnly)
+)
 
-type readOnlyContextKey struct{}
+type (
+	readOnlyContextKey      struct{}
+	gmailReadOnlyContextKey struct{}
+)
 
 func WithReadOnly(ctx context.Context, enabled bool) context.Context {
 	if !enabled {
@@ -30,12 +36,36 @@ func ReadOnly(ctx context.Context) bool {
 	return enabled
 }
 
+func WithGmailReadOnly(ctx context.Context, enabled bool) context.Context {
+	if !enabled {
+		return ctx
+	}
+
+	return context.WithValue(ctx, gmailReadOnlyContextKey{}, true)
+}
+
+func GmailReadOnly(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+
+	enabled, _ := ctx.Value(gmailReadOnlyContextKey{}).(bool)
+
+	return enabled
+}
+
 type readOnlyTransport struct {
-	base http.RoundTripper
+	base   http.RoundTripper
+	reason error
 }
 
 func readOnlyTransportFromContext(ctx context.Context, base http.RoundTripper) http.RoundTripper {
-	if !ReadOnly(ctx) {
+	return readOnlyTransportForServiceFromContext(ctx, "", base)
+}
+
+func readOnlyTransportForServiceFromContext(ctx context.Context, serviceLabel string, base http.RoundTripper) http.RoundTripper {
+	reason := readOnlyReasonForService(ctx, serviceLabel)
+	if reason == nil {
 		return base
 	}
 
@@ -43,7 +73,7 @@ func readOnlyTransportFromContext(ctx context.Context, base http.RoundTripper) h
 		base = http.DefaultTransport
 	}
 
-	return &readOnlyTransport{base: base}
+	return &readOnlyTransport{base: base, reason: reason}
 }
 
 func (t *readOnlyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -58,7 +88,7 @@ func (t *readOnlyTransport) RoundTrip(request *http.Request) (*http.Response, er
 			}
 		}
 
-		return nil, fmt.Errorf("%w: %s %s", ErrReadOnly, method, path)
+		return nil, fmt.Errorf("%w: %s %s", t.reason, method, path)
 	}
 
 	response, err := t.base.RoundTrip(request)
@@ -67,6 +97,24 @@ func (t *readOnlyTransport) RoundTrip(request *http.Request) (*http.Response, er
 	}
 
 	return response, nil
+}
+
+func readOnlyReasonForService(ctx context.Context, serviceLabel string) error {
+	if ReadOnly(ctx) {
+		return ErrReadOnly
+	}
+
+	if GmailReadOnly(ctx) && isGmailServiceLabel(serviceLabel) {
+		return ErrGmailReadOnly
+	}
+
+	return nil
+}
+
+func isGmailServiceLabel(serviceLabel string) bool {
+	serviceLabel = strings.ToLower(strings.TrimSpace(serviceLabel))
+
+	return serviceLabel == "gmail" || serviceLabel == "discovery:gmail"
 }
 
 // ReadOnlyRequestAllowed reports whether request is safe under runtime read-only enforcement.

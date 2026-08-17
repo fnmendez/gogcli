@@ -34,6 +34,7 @@ type schemaSafetyState struct {
 	NoInput       bool               `json:"no_input"`
 	WrapUntrusted bool               `json:"wrap_untrusted"`
 	GmailNoSend   bool               `json:"gmail_no_send"`
+	GmailReadOnly bool               `json:"gmail_readonly"`
 	ReadOnly      bool               `json:"readonly"`
 	BakedProfile  schemaBakedProfile `json:"baked_profile"`
 	CommandRules  schemaCommandRules `json:"command_rules"`
@@ -170,6 +171,7 @@ func buildSchemaAutomation(ctx context.Context, flags *RootFlags, profile bakedS
 		return schemaAutomation{}, err
 	}
 	safety.GmailNoSend = safety.GmailNoSend || cfg.GmailNoSend
+	safety.GmailReadOnly = cfg.GmailReadOnly
 	account, accountKnown, err := configuredAccount(flags)
 	if err != nil {
 		return schemaAutomation{}, err

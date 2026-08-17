@@ -330,17 +330,25 @@ func commandLayout(ctx context.Context, kinds ...config.PathKind) (config.Layout
 
 func commandServiceAccountStore(ctx context.Context) (*config.ServiceAccountStore, error) {
 	if runtime, ok := app.FromContext(ctx); ok {
-		if runtime.ServiceAccounts != nil {
-			return runtime.ServiceAccounts, nil
-		}
-		if err := configureRuntimeLayout(runtime, config.PathKindConfig, config.PathKindData); err != nil {
-			return nil, err
-		}
-		runtime.ServiceAccounts = config.NewServiceAccountStore(runtime.Layout)
-		return runtime.ServiceAccounts, nil
+		return serviceAccountStoreForRuntime(runtime)
 	}
 
 	return nil, errRuntimeRequired
+}
+
+func serviceAccountStoreForRuntime(runtime *app.Runtime) (*config.ServiceAccountStore, error) {
+	if runtime == nil {
+		return nil, errRuntimeRequired
+	}
+	if runtime.ServiceAccounts != nil {
+		return runtime.ServiceAccounts, nil
+	}
+	if err := configureRuntimeLayout(runtime, config.PathKindConfig, config.PathKindData); err != nil {
+		return nil, err
+	}
+	runtime.ServiceAccounts = config.NewServiceAccountStore(runtime.Layout)
+
+	return runtime.ServiceAccounts, nil
 }
 
 func commandUserConfigBase(ctx context.Context) (string, error) {

@@ -55,11 +55,49 @@ func requireAccount(flags *RootFlags) (string, error) {
 		return finalizeRequiredAccount(flags, accessTokenPlaceholderAccount), nil
 	}
 
+	if account, ok, err := inferredServiceAccount(flags); err != nil {
+		return "", err
+	} else if ok {
+		return account, nil
+	}
+
 	if account, ok := inferredStoredAccount(client, flags); ok {
 		return account, nil
 	}
 
 	return "", usage("missing --account (or set GOG_ACCOUNT, set default via `gog auth manage`, or store exactly one token)")
+}
+
+func inferredServiceAccount(flags *RootFlags) (string, bool, error) {
+	if flags == nil || flags.serviceAccountStoreResolver == nil {
+		return "", false, nil
+	}
+
+	store, err := flags.serviceAccountStoreResolver()
+	if err != nil {
+		return "", false, err
+	}
+	emails, err := store.ListEmails()
+	if err != nil {
+		return "", false, err
+	}
+
+	generic := make([]string, 0, len(emails))
+	for _, email := range emails {
+		file, exists, existingErr := store.Existing(email, false)
+		if existingErr != nil {
+			return "", false, existingErr
+		}
+		if !exists || file.KeepSpecific {
+			continue
+		}
+		generic = append(generic, strings.TrimSpace(email))
+	}
+	if len(generic) != 1 || generic[0] == "" {
+		return "", false, nil
+	}
+
+	return generic[0], true, nil
 }
 
 func isADCAuthMode(flags *RootFlags) bool {

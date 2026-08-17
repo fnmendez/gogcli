@@ -14,6 +14,7 @@ const (
 	KeyTimezone       Key = "timezone"
 	KeyKeyringBackend Key = "keyring_backend"
 	KeyGmailNoSend    Key = "gmail_no_send"
+	KeyGmailReadOnly  Key = "gmail_readonly"
 	KeyYoutubeAPIKey  Key = "youtube_api_key"
 	KeyPlacesAPIKey   Key = "places_api_key"
 )
@@ -30,6 +31,7 @@ var keyOrder = []Key{
 	KeyTimezone,
 	KeyKeyringBackend,
 	KeyGmailNoSend,
+	KeyGmailReadOnly,
 	KeyYoutubeAPIKey,
 	KeyPlacesAPIKey,
 }
@@ -88,6 +90,27 @@ var keySpecs = map[Key]KeySpec{
 		},
 		Unset: func(cfg *File) {
 			cfg.GmailNoSend = false
+		},
+		EmptyHint: func() string {
+			return "false"
+		},
+	},
+	KeyGmailReadOnly: {
+		Key: KeyGmailReadOnly,
+		Get: func(cfg File) string {
+			return boolConfigString(cfg.GmailReadOnly)
+		},
+		Set: func(cfg *File, value string) error {
+			parsed, err := parseConfigBool(value)
+			if err != nil {
+				return err
+			}
+			cfg.GmailReadOnly = parsed
+
+			return nil
+		},
+		Unset: func(cfg *File) {
+			cfg.GmailReadOnly = false
 		},
 		EmptyHint: func() string {
 			return "false"

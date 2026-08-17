@@ -1060,6 +1060,63 @@ func TestOptionsForAccount_ReadOnlyUsesReadOnlyServiceAccountScope(t *testing.T)
 	}
 }
 
+func TestOptionsForAccount_GmailReadOnlyPolicyIsServiceSpecific(t *testing.T) {
+	ctx, serviceAccounts := testClientResolverContextWithServiceAccounts(t)
+	if _, err := serviceAccounts.Write("a@b.com", []byte(`{"type":"service_account"}`)); err != nil {
+		t.Fatalf("write service account: %v", err)
+	}
+
+	dependencies, _ := authDependenciesFromContext(ctx)
+	var requestedScopes [][]string
+	dependencies.ServiceAccountTokenSource = func(_ context.Context, _ []byte, _ string, scopes []string) (oauth2.TokenSource, error) {
+		requestedScopes = append(requestedScopes, append([]string(nil), scopes...))
+		return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "t"}), nil
+	}
+	ctx = WithAuthDependencies(ctx, dependencies)
+	ctx = WithGmailReadOnly(ctx, true)
+
+	if _, err := optionsForAccount(ctx, googleauth.ServiceGmail, "a@b.com"); err != nil {
+		t.Fatalf("Gmail optionsForAccount: %v", err)
+	}
+
+	if _, err := optionsForAccount(ctx, googleauth.ServiceCalendar, "a@b.com"); err != nil {
+		t.Fatalf("Calendar optionsForAccount: %v", err)
+	}
+
+	want := [][]string{
+		{"https://www.googleapis.com/auth/gmail.readonly"},
+		{"https://www.googleapis.com/auth/calendar"},
+	}
+	if !reflect.DeepEqual(requestedScopes, want) {
+		t.Fatalf("requested scopes = %#v, want %#v", requestedScopes, want)
+	}
+}
+
+func TestOptionsForAccountScopes_GmailReadOnlyPolicyConstrainsExplicitScopes(t *testing.T) {
+	ctx, serviceAccounts := testClientResolverContextWithServiceAccounts(t)
+	if _, err := serviceAccounts.Write("a@b.com", []byte(`{"type":"service_account"}`)); err != nil {
+		t.Fatalf("write service account: %v", err)
+	}
+
+	dependencies, _ := authDependenciesFromContext(ctx)
+	var requestedScopes []string
+	dependencies.ServiceAccountTokenSource = func(_ context.Context, _ []byte, _ string, scopes []string) (oauth2.TokenSource, error) {
+		requestedScopes = append([]string(nil), scopes...)
+		return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "t"}), nil
+	}
+	ctx = WithAuthDependencies(ctx, dependencies)
+	ctx = WithGmailReadOnly(ctx, true)
+
+	if _, err := optionsForAccountScopesRequiringStoredGrant(ctx, "gmail", "a@b.com", []string{scopeGmailFullAccess}); err != nil {
+		t.Fatalf("optionsForAccountScopesRequiringStoredGrant: %v", err)
+	}
+
+	want := []string{"https://www.googleapis.com/auth/gmail.readonly"}
+	if !reflect.DeepEqual(requestedScopes, want) {
+		t.Fatalf("requested scopes = %#v, want %#v", requestedScopes, want)
+	}
+}
+
 func TestOptionsForAccountScopes_AccessTokenBypassesStoredAuth(t *testing.T) {
 	ctx := authclient.WithAccessToken(context.Background(), "ya29.test-access-token")
 

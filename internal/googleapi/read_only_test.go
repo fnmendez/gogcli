@@ -133,6 +133,42 @@ func TestReadOnlyTransportDisabled(t *testing.T) {
 	}
 }
 
+func TestGmailReadOnlyTransportOnlyBlocksGmail(t *testing.T) {
+	ctx := WithGmailReadOnly(context.Background(), true)
+
+	gmailBase := &readOnlyTestTransport{}
+	gmailTransport := readOnlyTransportForServiceFromContext(ctx, "gmail", gmailBase)
+
+	gmailWrite, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if roundTripErr := readOnlyTestRoundTrip(gmailTransport, gmailWrite); !errors.Is(roundTripErr, ErrGmailReadOnly) {
+		t.Fatalf("Gmail write error = %v, want ErrGmailReadOnly", roundTripErr)
+	}
+
+	if gmailBase.calls != 0 {
+		t.Fatalf("Gmail base calls = %d, want 0", gmailBase.calls)
+	}
+
+	calendarBase := &readOnlyTestTransport{}
+	calendarTransport := readOnlyTransportForServiceFromContext(ctx, "calendar", calendarBase)
+
+	calendarWrite, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://www.googleapis.com/calendar/v3/calendars/primary/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if roundTripErr := readOnlyTestRoundTrip(calendarTransport, calendarWrite); roundTripErr != nil {
+		t.Fatalf("Calendar write: %v", roundTripErr)
+	}
+
+	if calendarBase.calls != 1 {
+		t.Fatalf("Calendar base calls = %d, want 1", calendarBase.calls)
+	}
+}
+
 func TestKeepServiceAccountUsesReadOnlyTransport(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "service-account.json")
 	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {

@@ -31,29 +31,30 @@ const (
 )
 
 type RootFlags struct {
-	Color               string `help:"Color output: auto|always|never" default:"${color}"`
-	Home                string `name:"home" help:"Override gogcli config/data/state/cache root (equivalent to GOG_HOME)"`
-	Account             string `help:"Account email, alias, or auto for authenticated Google API commands" aliases:"acct" short:"a"`
-	Client              string `help:"OAuth client name (selects stored credentials + token bucket)" default:"${client}"`
-	AccessToken         string `help:"Use provided access token directly (bypasses stored refresh tokens; token expires in ~1h)" env:"GOG_ACCESS_TOKEN"`
-	EnableCommands      string `help:"Comma-separated list of enabled command prefixes; dot paths allowed (restricts CLI)" default:"${enabled_commands}"`
-	EnableCommandsExact string `name:"enable-commands-exact" help:"Comma-separated list of exact enabled commands; dot paths allowed and parent commands do not enable children" default:"${enabled_commands_exact}"`
-	DisableCommands     string `help:"Comma-separated list of disabled commands; dot paths allowed" default:"${disabled_commands}"`
-	GmailNoSend         bool   `help:"Block Gmail send operations (agent safety)" default:"${gmail_no_send}"`
-	ReadOnly            bool   `name:"readonly" help:"Block mutating API requests at runtime; auth add also requests read-only OAuth scopes" default:"${readonly}"`
-	JSON                bool   `help:"Output JSON to stdout (best for scripting)" default:"${json}" aliases:"machine" short:"j"`
-	Plain               bool   `help:"Output stable, parseable text to stdout (TSV; no colors)" default:"${plain}" aliases:"tsv" short:"p"`
-	WrapUntrusted       bool   `name:"wrap-untrusted" help:"In JSON/raw output, wrap fetched text fields in external untrusted-content markers" default:"${wrap_untrusted}"`
-	ResultsOnly         bool   `name:"results-only" help:"In JSON mode, emit only the primary result (drops envelope fields like nextPageToken)"`
-	Select              string `name:"select" aliases:"pick,project" help:"In JSON mode, select comma-separated fields (best-effort; supports dot paths). Desire path: use --fields for most commands."`
-	DryRun              bool   `help:"Do not make changes; print intended actions and exit successfully" aliases:"noop,preview,dryrun" short:"n"`
-	Force               bool   `help:"Skip confirmations for destructive commands" aliases:"yes,assume-yes" short:"y"`
-	NoInput             bool   `help:"Never prompt; fail instead (useful for CI)" aliases:"non-interactive,noninteractive"`
-	Verbose             bool   `help:"Enable verbose logging" short:"v"`
-	diagnostics         io.Writer
-	authOperations      app.AuthOperations
-	configStoreResolver func() (*config.ConfigStore, error)
-	authMode            googleapi.AuthMode
+	Color                       string `help:"Color output: auto|always|never" default:"${color}"`
+	Home                        string `name:"home" help:"Override gogcli config/data/state/cache root (equivalent to GOG_HOME)"`
+	Account                     string `help:"Account email, alias, or auto for authenticated Google API commands" aliases:"acct" short:"a"`
+	Client                      string `help:"OAuth client name (selects stored credentials + token bucket)" default:"${client}"`
+	AccessToken                 string `help:"Use provided access token directly (bypasses stored refresh tokens; token expires in ~1h)" env:"GOG_ACCESS_TOKEN"`
+	EnableCommands              string `help:"Comma-separated list of enabled command prefixes; dot paths allowed (restricts CLI)" default:"${enabled_commands}"`
+	EnableCommandsExact         string `name:"enable-commands-exact" help:"Comma-separated list of exact enabled commands; dot paths allowed and parent commands do not enable children" default:"${enabled_commands_exact}"`
+	DisableCommands             string `help:"Comma-separated list of disabled commands; dot paths allowed" default:"${disabled_commands}"`
+	GmailNoSend                 bool   `help:"Block Gmail send operations (agent safety)" default:"${gmail_no_send}"`
+	ReadOnly                    bool   `name:"readonly" help:"Block mutating API requests at runtime; auth add also requests read-only OAuth scopes" default:"${readonly}"`
+	JSON                        bool   `help:"Output JSON to stdout (best for scripting)" default:"${json}" aliases:"machine" short:"j"`
+	Plain                       bool   `help:"Output stable, parseable text to stdout (TSV; no colors)" default:"${plain}" aliases:"tsv" short:"p"`
+	WrapUntrusted               bool   `name:"wrap-untrusted" help:"In JSON/raw output, wrap fetched text fields in external untrusted-content markers" default:"${wrap_untrusted}"`
+	ResultsOnly                 bool   `name:"results-only" help:"In JSON mode, emit only the primary result (drops envelope fields like nextPageToken)"`
+	Select                      string `name:"select" aliases:"pick,project" help:"In JSON mode, select comma-separated fields (best-effort; supports dot paths). Desire path: use --fields for most commands."`
+	DryRun                      bool   `help:"Do not make changes; print intended actions and exit successfully" aliases:"noop,preview,dryrun" short:"n"`
+	Force                       bool   `help:"Skip confirmations for destructive commands" aliases:"yes,assume-yes" short:"y"`
+	NoInput                     bool   `help:"Never prompt; fail instead (useful for CI)" aliases:"non-interactive,noninteractive"`
+	Verbose                     bool   `help:"Enable verbose logging" short:"v"`
+	diagnostics                 io.Writer
+	authOperations              app.AuthOperations
+	configStoreResolver         func() (*config.ConfigStore, error)
+	serviceAccountStoreResolver func() (*config.ServiceAccountStore, error)
+	authMode                    googleapi.AuthMode
 }
 
 type CLI struct {
@@ -181,6 +182,9 @@ func executeWithRuntime(args []string, runtime *app.Runtime) (err error) {
 		}
 		return runtime.Config, nil
 	}
+	cli.serviceAccountStoreResolver = func() (*config.ServiceAccountStore, error) {
+		return serviceAccountStoreForRuntime(runtime)
+	}
 
 	// Treat automatic JSON as an ambient default, like the parser's environment
 	// and config-backed defaults. Locked flags run afterwards and therefore remain
@@ -229,9 +233,15 @@ func executeWithRuntime(args []string, runtime *app.Runtime) (err error) {
 		return reportEarlyError(runtimeIO.Err, err)
 	}
 
+	gmailReadOnly, err := gmailReadOnlyForCommand(kctx, runtime)
+	if err != nil {
+		return reportEarlyError(runtimeIO.Err, err)
+	}
+
 	ctx := context.Background()
 	ctx = app.WithRuntime(ctx, runtime)
 	ctx = googleapi.WithReadOnly(ctx, cli.ReadOnly)
+	ctx = googleapi.WithGmailReadOnly(ctx, gmailReadOnly)
 	if cli.NoInput || !stdinIsTerminal(ctx) {
 		ctx = googleapi.WithNoInput(ctx)
 	}
@@ -242,6 +252,7 @@ func executeWithRuntime(args []string, runtime *app.Runtime) (err error) {
 	cli.configStoreResolver = func() (*config.ConfigStore, error) {
 		return commandConfigStore(runtimeContext)
 	}
+	cli.serviceAccountStoreResolver = serviceAccounts
 	readCredentials := func(client string) (config.ClientCredentials, error) {
 		store, resolveErr := commandOAuthCredentialsStore(runtimeContext)
 		if resolveErr != nil {
@@ -357,6 +368,34 @@ func executeWithRuntime(args []string, runtime *app.Runtime) (err error) {
 		_, _ = fmt.Fprintln(runtimeIO.Err, msg)
 	}
 	return err
+}
+
+func gmailReadOnlyForCommand(kctx *kong.Context, runtime *app.Runtime) (bool, error) {
+	if kctx == nil || !commandMayUseGmail(commandPath(kctx.Command())) {
+		return false, nil
+	}
+	if err := configureRuntimeConfig(runtime); err != nil {
+		return false, err
+	}
+	cfg, err := runtime.Config.Read()
+	if err != nil {
+		return false, err
+	}
+
+	return cfg.GmailReadOnly, nil
+}
+
+func commandMayUseGmail(path []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+
+	switch path[0] {
+	case "gmail", "send", "backup", "api", "schema", "mcp", "auth", "login", "logout", "status":
+		return true
+	default:
+		return false
+	}
 }
 
 func rewriteHelpArgs(args []string) []string {

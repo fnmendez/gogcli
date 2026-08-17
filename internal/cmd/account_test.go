@@ -213,6 +213,99 @@ func TestRequireAccount_UsesSingleStoredToken(t *testing.T) {
 	}
 }
 
+func TestRequireAccount_UsesSingleServiceAccountBeforeKeyring(t *testing.T) {
+	t.Setenv("GOG_ACCOUNT", "")
+	store := config.NewServiceAccountStore(config.Layout{
+		ConfigDir:      t.TempDir(),
+		DataDir:        t.TempDir(),
+		ExplicitConfig: true,
+		ExplicitData:   true,
+	})
+	if _, err := store.Write("user@example.com", []byte(`{"type":"service_account"}`)); err != nil {
+		t.Fatalf("write service account: %v", err)
+	}
+
+	flags := &RootFlags{
+		serviceAccountStoreResolver: func() (*config.ServiceAccountStore, error) {
+			return store, nil
+		},
+	}
+	flags.authOperations.OpenSecretsStore = func() (secrets.Store, error) {
+		t.Fatal("OpenSecretsStore should not be called when exactly one service account is installed")
+		return nil, errors.New("unreachable")
+	}
+
+	got, err := requireAccount(flags)
+	if err != nil {
+		t.Fatalf("requireAccount: %v", err)
+	}
+	if got != "user@example.com" {
+		t.Fatalf("account = %q, want user@example.com", got)
+	}
+}
+
+func TestRequireAccount_IgnoresKeepOnlyServiceAccount(t *testing.T) {
+	t.Setenv("GOG_ACCOUNT", "")
+	store := config.NewServiceAccountStore(config.Layout{
+		ConfigDir:      t.TempDir(),
+		DataDir:        t.TempDir(),
+		ExplicitConfig: true,
+		ExplicitData:   true,
+	})
+	if _, err := store.WriteKeep("keep@example.com", []byte(`{"type":"service_account"}`)); err != nil {
+		t.Fatalf("write Keep service account: %v", err)
+	}
+
+	flags := rootFlagsWithAuthStore(
+		&RootFlags{
+			serviceAccountStoreResolver: func() (*config.ServiceAccountStore, error) {
+				return store, nil
+			},
+		},
+		&fakeSecretsStore{defaultAccount: "oauth@example.com"},
+	)
+
+	got, err := requireAccount(flags)
+	if err != nil {
+		t.Fatalf("requireAccount: %v", err)
+	}
+	if got != "oauth@example.com" {
+		t.Fatalf("account = %q, want OAuth fallback", got)
+	}
+}
+
+func TestRequireAccount_DoesNotGuessAmongMultipleServiceAccounts(t *testing.T) {
+	t.Setenv("GOG_ACCOUNT", "")
+	store := config.NewServiceAccountStore(config.Layout{
+		ConfigDir:      t.TempDir(),
+		DataDir:        t.TempDir(),
+		ExplicitConfig: true,
+		ExplicitData:   true,
+	})
+	for _, email := range []string{"a@example.com", "b@example.com"} {
+		if _, err := store.Write(email, []byte(`{"type":"service_account"}`)); err != nil {
+			t.Fatalf("write service account %s: %v", email, err)
+		}
+	}
+
+	flags := rootFlagsWithAuthStore(
+		&RootFlags{
+			serviceAccountStoreResolver: func() (*config.ServiceAccountStore, error) {
+				return store, nil
+			},
+		},
+		&fakeSecretsStore{defaultAccount: "oauth@example.com"},
+	)
+
+	got, err := requireAccount(flags)
+	if err != nil {
+		t.Fatalf("requireAccount: %v", err)
+	}
+	if got != "oauth@example.com" {
+		t.Fatalf("account = %q, want OAuth fallback", got)
+	}
+}
+
 func TestRequireAccount_MissingWhenMultipleTokensAndNoDefault(t *testing.T) {
 	t.Setenv("GOG_ACCOUNT", "")
 	flags := rootFlagsWithAuthStore(
