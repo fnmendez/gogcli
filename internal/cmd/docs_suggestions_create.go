@@ -250,22 +250,21 @@ func (c *DocsSuggestionsCreateCmd) verify(
 	}
 
 	items := enumerateDocsSuggestions(inline.target)
-	if len(affectedIDs) == 0 {
-		affectedIDs = docsNewSuggestionIDs(items, baseline.preexistingID)
-	}
-	if len(affectedIDs) == 0 {
-		return docsSuggestionCreateResult{}, errors.New("verification failed: no new suggestion thread was found")
-	}
-	if !docsSuggestionTextFound(items, affectedIDs, "deletion", c.Find, baseline.match.StartIndex, baseline.match.EndIndex) {
-		return docsSuggestionCreateResult{}, errors.New("verification failed: requested deletion is not represented by the returned suggestion IDs")
-	}
-	if c.Replace != "" && !docsSuggestionTextFound(items, affectedIDs, "insertion", c.Replace, baseline.match.StartIndex, baseline.match.EndIndex) {
-		return docsSuggestionCreateResult{}, errors.New("verification failed: requested insertion is not represented by the returned suggestion IDs")
+	verifiedIDs, err := docsVerifiedSuggestionIDs(
+		items,
+		affectedIDs,
+		baseline.preexistingID,
+		c.Find,
+		c.Replace,
+		baseline.match,
+	)
+	if err != nil {
+		return docsSuggestionCreateResult{}, err
 	}
 
 	return docsSuggestionCreateResult{
 		DocumentID:         documentID,
-		SuggestionIDs:      affectedIDs,
+		SuggestionIDs:      verifiedIDs,
 		Find:               c.Find,
 		Replace:            c.Replace,
 		Match:              baseline.match,
@@ -274,6 +273,33 @@ func (c *DocsSuggestionsCreateCmd) verify(
 		RequiredRevisionID: baseline.inline.full.RevisionId,
 		Verified:           true,
 	}, nil
+}
+
+func docsVerifiedSuggestionIDs(
+	items []docsSuggestionListItem,
+	affectedIDs []string,
+	preexistingIDs map[string]struct{},
+	find string,
+	replacement string,
+	match docsedit.TextRange,
+) ([]string, error) {
+	observedIDs := docsNewSuggestionIDs(items, preexistingIDs)
+	candidateIDs := sortedUniqueStrings(append(append([]string(nil), affectedIDs...), observedIDs...))
+	if len(candidateIDs) == 0 {
+		return nil, errors.New("verification failed: no new suggestion thread was found")
+	}
+	verifiedIDs := docsSuggestionTextIDs(items, candidateIDs, "deletion", find, match.StartIndex, match.EndIndex)
+	if len(verifiedIDs) == 0 {
+		return nil, errors.New("verification failed: requested deletion is not represented by the candidate suggestion IDs")
+	}
+	if replacement != "" {
+		insertionIDs := docsSuggestionTextIDs(items, candidateIDs, "insertion", replacement, match.StartIndex, match.EndIndex)
+		if len(insertionIDs) == 0 {
+			return nil, errors.New("verification failed: requested insertion is not represented by the candidate suggestion IDs")
+		}
+		verifiedIDs = sortedUniqueStrings(append(verifiedIDs, insertionIDs...))
+	}
+	return verifiedIDs, nil
 }
 
 func loadDocsSuggestionView(
@@ -409,7 +435,7 @@ func docsNewSuggestionIDs(items []docsSuggestionListItem, before map[string]stru
 	return sortedUniqueStrings(result)
 }
 
-func docsSuggestionTextFound(items []docsSuggestionListItem, ids []string, kind, text string, startIndex, endIndex int64) bool {
+func docsSuggestionTextIDs(items []docsSuggestionListItem, ids []string, kind, text string, startIndex, endIndex int64) []string {
 	wanted := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		wanted[id] = struct{}{}
@@ -424,12 +450,13 @@ func docsSuggestionTextFound(items []docsSuggestionListItem, ids []string, kind,
 		}
 		byID[item.SuggestionID] += item.Text
 	}
-	for _, value := range byID {
+	var result []string
+	for id, value := range byID {
 		if value == text || strings.Contains(value, text) {
-			return true
+			result = append(result, id)
 		}
 	}
-	return false
+	return sortedUniqueStrings(result)
 }
 
 func writeDocsSuggestionCreateResult(ctx context.Context, result docsSuggestionCreateResult) error {

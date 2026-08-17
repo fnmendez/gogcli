@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/openclaw/gogcli/internal/docsedit"
 )
 
 type docsPreviewMutationFixture struct {
@@ -233,6 +235,66 @@ func docsPreviewSuggestedDocument(before, find, replacement, suggestionID, revis
 	}
 }
 
+type docsPreviewTestReplacement struct {
+	find        string
+	replacement string
+	insertionID string
+	deletionID  string
+}
+
+func docsPreviewSuggestedDocumentWithReplacements(
+	before string,
+	replacements []docsPreviewTestReplacement,
+	revision string,
+) map[string]any {
+	index := int64(1)
+	cursor := 0
+	elements := make([]any, 0, len(replacements)*3+1)
+	appendRun := func(text, insertionID, deletionID string) {
+		if text == "" {
+			return
+		}
+		start := index
+		index += utf16Len(text)
+		run := map[string]any{"content": text}
+		if insertionID != "" {
+			run["suggestedInsertionIds"] = []string{insertionID}
+		}
+		if deletionID != "" {
+			run["suggestedDeletionIds"] = []string{deletionID}
+		}
+		elements = append(elements, map[string]any{
+			"startIndex": start,
+			"endIndex":   index,
+			"textRun":    run,
+		})
+	}
+
+	for _, replacement := range replacements {
+		relativeIndex := strings.Index(before[cursor:], replacement.find)
+		if relativeIndex < 0 {
+			panic("test fixture replacement text missing or out of order")
+		}
+		byteIndex := cursor + relativeIndex
+		appendRun(before[cursor:byteIndex], "", "")
+		appendRun(replacement.find, "", replacement.deletionID)
+		appendRun(replacement.replacement, replacement.insertionID, "")
+		cursor = byteIndex + len(replacement.find)
+	}
+	appendRun(before[cursor:], "", "")
+
+	content := []any{map[string]any{
+		"startIndex": 1,
+		"endIndex":   index,
+		"paragraph":  map[string]any{"elements": elements},
+	}}
+	return map[string]any{
+		"documentId": "doc1",
+		"revisionId": revision,
+		"body":       map[string]any{"content": content},
+	}
+}
+
 func (f *docsPreviewMutationFixture) commandContext(t *testing.T, stdout, stderr io.Writer) context.Context {
 	t.Helper()
 	ctx := newCmdRuntimeJSONOutputContext(t, stdout, stderr)
@@ -308,6 +370,173 @@ func TestDocsSuggestionsCreateExactReplacement(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr=%q", stderr.String())
+	}
+}
+
+func TestDocsSuggestionsCreateVerifiesIDsOmittedFromMutationResponse(t *testing.T) {
+	const (
+		before            = "First Y; second Z\n"
+		existingID        = "suggest.1"
+		newInsertionID    = "suggest.2.insert"
+		newDeletionID     = "suggest.2.delete"
+		baselineRevision  = "rev-1"
+		committedRevision = "rev-2"
+	)
+
+	baselineInline := docsPreviewSuggestedDocumentWithReplacements(before, []docsPreviewTestReplacement{
+		{find: "Y", replacement: "X", insertionID: existingID, deletionID: existingID},
+	}, baselineRevision)
+	committedInline := docsPreviewSuggestedDocumentWithReplacements(before, []docsPreviewTestReplacement{
+		{find: "Y", replacement: "X", insertionID: existingID, deletionID: existingID},
+		{find: "Z", replacement: "Q", insertionID: newInsertionID, deletionID: newDeletionID},
+	}, committedRevision)
+	baselineAccepted := docsPreviewPlainDocument("First X; second Z\n", baselineRevision)
+	committedAccepted := docsPreviewPlainDocument("First X; second Q\n", committedRevision)
+	rejected := docsPreviewPlainDocument(before, committedRevision)
+
+	mutated := false
+	postCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if request.Method == http.MethodGet && request.URL.Path == "/v1/documents/doc1" {
+			mode := request.URL.Query().Get("suggestionsViewMode")
+			var document map[string]any
+			switch {
+			case !mutated && mode == docsSuggestionsInline:
+				document = baselineInline
+			case !mutated && mode == docsSuggestionsAccepted:
+				document = baselineAccepted
+			case !mutated:
+				document = docsPreviewPlainDocument(before, baselineRevision)
+			case mode == docsSuggestionsInline:
+				document = committedInline
+			case mode == docsSuggestionsAccepted:
+				document = committedAccepted
+			default:
+				document = rejected
+			}
+			_ = json.NewEncoder(w).Encode(document)
+			return
+		}
+		if request.Method == http.MethodPost && request.URL.Path == "/v1/documents/doc1:batchUpdate" {
+			var batch map[string]any
+			if err := json.NewDecoder(request.Body).Decode(&batch); err != nil {
+				t.Fatalf("decode batch update: %v", err)
+			}
+			requests, _ := batch["requests"].([]any)
+			if docsPreviewTestBatchIsProbe(requests) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"documentId":          "doc1",
+					"replies":             []any{map[string]any{"replaceAllText": map[string]any{}}},
+					"writeControl":        map[string]any{"requiredRevisionId": "rev-preflight"},
+					"suggestionResponses": []any{map[string]any{}},
+					"commentUpdateState":  docsCommentsNoUpdates,
+				})
+				return
+			}
+
+			postCount++
+			mutated = true
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"documentId": "doc1",
+				"suggestionResponses": []any{
+					map[string]any{"createdSuggestionIds": []string{newInsertionID}},
+					map[string]any{},
+				},
+				"commentUpdateState": docsCommentsAllSaved,
+			})
+			return
+		}
+		http.NotFound(w, request)
+	}))
+	t.Cleanup(server.Close)
+
+	var stdout bytes.Buffer
+	ctx := newCmdRuntimeJSONOutputContext(t, &stdout, io.Discard)
+	ctx = withDocsTestHTTPClientFactory(ctx, func(context.Context, string) (*http.Client, error) {
+		return &http.Client{Transport: docsPreviewRoundTripper(func(request *http.Request) (*http.Response, error) {
+			target, err := url.Parse(server.URL)
+			if err != nil {
+				return nil, err
+			}
+			cloned := request.Clone(request.Context())
+			clonedURL := *request.URL
+			clonedURL.Scheme = target.Scheme
+			clonedURL.Host = target.Host
+			cloned.URL = &clonedURL
+			cloned.Host = target.Host
+			return server.Client().Transport.RoundTrip(cloned)
+		})}, nil
+	})
+
+	err := runKong(
+		t,
+		&DocsSuggestionsCreateCmd{},
+		[]string{"doc1", "--find", "Z", "--replace", "Q"},
+		ctx,
+		&RootFlags{Account: "a@b.com"},
+	)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if postCount != 1 {
+		t.Fatalf("postCount=%d", postCount)
+	}
+	var result docsSuggestionCreateResult
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decode output: %v\n%s", err, stdout.String())
+	}
+	if !result.Verified || len(result.SuggestionIDs) != 2 ||
+		result.SuggestionIDs[0] != newDeletionID || result.SuggestionIDs[1] != newInsertionID {
+		t.Fatalf("result=%#v", result)
+	}
+}
+
+func TestDocsVerifiedSuggestionIDsFailsClosedWithoutBothReplacementSides(t *testing.T) {
+	t.Parallel()
+
+	const (
+		insertionID = "suggest.2.insert"
+		deletionID  = "suggest.2.delete"
+	)
+	match := docsedit.TextRange{StartIndex: 20, EndIndex: 21}
+	preexistingIDs := map[string]struct{}{"suggest.1": {}}
+	tests := []struct {
+		name    string
+		items   []docsSuggestionListItem
+		wantErr string
+	}{
+		{
+			name: "missing deletion",
+			items: []docsSuggestionListItem{
+				{SuggestionID: insertionID, Kind: "insertion", Segment: "body", StartIndex: 20, EndIndex: 21, Text: "Q"},
+			},
+			wantErr: "requested deletion",
+		},
+		{
+			name: "missing insertion",
+			items: []docsSuggestionListItem{
+				{SuggestionID: deletionID, Kind: "deletion", Segment: "body", StartIndex: 20, EndIndex: 21, Text: "Z"},
+			},
+			wantErr: "requested insertion",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := docsVerifiedSuggestionIDs(
+				test.items,
+				[]string{insertionID},
+				preexistingIDs,
+				"Z",
+				"Q",
+				match,
+			)
+			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("error=%v", err)
+			}
+		})
 	}
 }
 
